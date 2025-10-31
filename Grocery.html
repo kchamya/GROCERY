@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Family Grocery List</title>
+
+<script type="module">
+// --- Firebase Imports ---
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.0/firebase-app.js";
+import { 
+  getFirestore, collection, addDoc, onSnapshot, deleteDoc, doc, 
+  query, orderBy, serverTimestamp, getDocs 
+} from "https://www.gstatic.com/firebasejs/10.14.0/firebase-firestore.js";
+
+// --- Firebase Config ---
+const firebaseConfig = {
+  apiKey: "AIzaSyDvJrmD6qbFQJ7Pvb0mnD0L5_itIBVtnmE",
+  authDomain: "grocery-q.firebaseapp.com",
+  databaseURL: "https://grocery-q-default-rtdb.firebaseio.com",
+  projectId: "grocery-q",
+  storageBucket: "grocery-q.firebasestorage.app",
+  messagingSenderId: "982372854757",
+  appId: "1:982372854757:web:61329ba6b7146593aa5d0c",
+  measurementId: "G-2QKGDQLKMS"
+};
+
+// --- Initialize Firebase ---
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const itemsRef = collection(db, "family_grocery_items");
+const memoryRef = collection(db, "grocery_memory");
+
+// --- HTML Layout ---
+document.body.innerHTML = `
+  <div style="max-width:720px;margin:25px auto;font-family:Segoe UI,Arial;padding:20px;border-radius:10px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,0.1)">
+    <h2 style="text-align:center">🛒 Family Grocery List</h2>
+    
+    <div style="text-align:center;margin-top:10px">
+      <label>Select Member: </label>
+      <select id="member" style="padding:8px;border-radius:6px;border:1px solid #ccc">
+        <option value="">--Choose--</option>
+        <option>Amma</option>
+        <option>Thaththa</option>
+        <option>Sis</option>
+        <option>Brother</option>
+        <option>Grandma</option>
+      </select>
+    </div>
+
+    <form id="addForm" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:20px">
+      <input id="item" placeholder="Enter item (type freely)" list="itemHints"
+             style="flex:2;padding:10px;border-radius:6px;border:1px solid #ccc" required />
+      <datalist id="itemHints"></datalist>
+
+      <select id="place" style="width:160px;padding:10px;border-radius:6px;border:1px solid #ccc">
+        <option>Supermarket</option>
+        <option>Vegetable Shop</option>
+        <option>Fish Market</option>
+        <option>Bakery</option>
+        <option>Pharmacy</option>
+      </select>
+
+      <button type="submit" style="padding:10px 16px;border-radius:6px;background:#007bff;color:white;border:none;cursor:pointer">Add</button>
+    </form>
+
+    <ul id="list" style="list-style:none;padding:0;margin-top:20px"></ul>
+
+    <button id="downloadBtn" style="margin-top:20px;padding:10px 16px;border-radius:6px;background:#28a745;color:white;border:none;cursor:pointer;display:block;margin:10px auto">
+      ⬇️ Download Sorted List
+    </button>
+  </div>
+`;
+
+const addForm = document.getElementById("addForm");
+const member = document.getElementById("member");
+const item = document.getElementById("item");
+const place = document.getElementById("place");
+const list = document.getElementById("list");
+const downloadBtn = document.getElementById("downloadBtn");
+const itemHints = document.getElementById("itemHints");
+
+// 🧠 Load memory suggestions
+async function loadMemory() {
+  const snap = await getDocs(memoryRef);
+  itemHints.innerHTML = "";
+  snap.forEach(docSnap => {
+    const opt = document.createElement("option");
+    opt.value = docSnap.data().name;
+    itemHints.appendChild(opt);
+  });
+}
+loadMemory();
+
+// 🔄 Display list in real time
+const q = query(itemsRef, orderBy("createdAt", "asc"));
+onSnapshot(q, (snapshot) => {
+  list.innerHTML = "";
+  snapshot.forEach((docSnap) => {
+    const d = docSnap.data();
+    const li = document.createElement("li");
+    li.style = "background:#f9f9f9;padding:10px;border-radius:6px;margin-bottom:8px;display:flex;justify-content:space-between;align-items:center";
+    li.innerHTML = `
+      <div>
+        <strong>${d.name}</strong> <small style="color:#555">(${d.place})</small><br>
+        <span style="font-size:12px;color:#777">Added by ${d.addedBy}</span>
+      </div>
+      ${
+        d.addedBy === member.value 
+          ? `<button data-id="${docSnap.id}" style="background:#dc3545;color:white;border:none;border-radius:6px;padding:6px 10px;cursor:pointer">X</button>`
+          : ""
+      }
+    `;
+    const delBtn = li.querySelector("button");
+    if (delBtn) {
+      delBtn.addEventListener("click", async (e) => {
+        const id = e.target.getAttribute("data-id");
+        if (confirm("Remove this item?")) {
+          await deleteDoc(doc(db, "family_grocery_items", id));
+        }
+      });
+    }
+    list.appendChild(li);
+  });
+});
+
+// ➕ Add new item
+addForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!member.value) {
+    alert("Please select your name first!");
+    return;
+  }
+  const name = item.value.trim();
+  if (!name) return;
+
+  await addDoc(itemsRef, {
+    name,
+    place: place.value,
+    addedBy: member.value,
+    createdAt: serverTimestamp()
+  });
+
+  // Remember item name
+  const snap = await getDocs(memoryRef);
+  const names = snap.docs.map(d => d.data().name.toLowerCase());
+  if (!names.includes(name.toLowerCase())) {
+    await addDoc(memoryRef, { name });
+    loadMemory();
+  }
+
+  item.value = "";
+});
+
+// 💾 Download sorted list
+downloadBtn.addEventListener("click", async () => {
+  const snap = await getDocs(itemsRef);
+  const items = [];
+  snap.forEach(s => {
+    const d = s.data();
+    items.push({ name: d.name || "", place: d.place || "", addedBy: d.addedBy || "" });
+  });
+
+  items.sort((a, b) => a.place.localeCompare(b.place));
+  let content = "FAMILY GROCERY LIST (SORTED BY PLACE)\n\n";
+  let current = "";
+  for (const i of items) {
+    if (i.place !== current) {
+      current = i.place;
+      content += `\n=== ${current.toUpperCase()} ===\n`;
+    }
+    content += `- ${i.name} (by ${i.addedBy})\n`;
+  }
+
+  const blob = new Blob([content], { type: "text/plain" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "GroceryList_ByPlace.txt";
+  a.click();
+  URL.revokeObjectURL(url);
+});
+</script>
+</head>
+<body style="background:#f4f6f9"></body>
+</html>
